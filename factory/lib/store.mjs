@@ -1,0 +1,150 @@
+// Stato della factory: tutto su file, dentro <project>/.factory/ (ignorato da git).
+//   stories/S-001.json   stato + spec di ogni storia
+//   decisions/D-001.json domande aperte per l'umano
+//   events.jsonl         log append-only letto dalla dashboard
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+export const FACTORY_DIR = path.resolve(here, '..');
+
+export function loadConfig() {
+  const file = process.env.FACTORY_CONFIG || path.join(FACTORY_DIR, 'factory.config.json');
+  const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+  cfg.project = path.resolve(path.dirname(file), cfg.project);
+  if (cfg.template) cfg.template = path.resolve(path.dirname(file), cfg.template);
+  cfg.stateDir = path.join(cfg.project, '.factory');
+  return cfg;
+}
+
+// Stati di una storia, nell'ordine in cui avanzano.
+export const STATUSES = [
+  'ready',        // affettata e validata, in attesa
+  'spec',         // l'agente Spec scrive i test di accettazione
+  'implementing', // l'Implementer scrive il codice (anche dopo un rework)
+  'verifying',    // gate deterministici + Verifier indipendente
+  'done',
+  'blocked',      // serve una tua decisione
+  'discarded',
+];
+
+export class Store {
+  constructor(cfg) {
+    this.cfg = cfg;
+    this.dir = cfg.stateDir;
+    this.storiesDir = path.join(this.dir, 'stories');
+    this.decisionsDir = path.join(this.dir, 'decisions');
+    this.eventsFile = path.join(this.dir, 'events.jsonl');
+    for (const d of [this.dir, this.storiesDir, this.decisionsDir]) fs.mkdirSync(d, { recursive: true });
+  }
+
+  // ---------- storie ----------
+  stories() {
+    return fs.readdirSync(this.storiesDir)
+      .filter(f => f.endsWith('.json'))
+      .map(f => JSON.parse(fs.readFileSync(path.join(this.storiesDir, f), 'utf8')))
+      .sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+  }
+  story(id) {
+    const f = path.join(this.storiesDir, `${id}.json`);
+    return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : null;
+  }
+  saveStory(s) {
+    s.updated_at = new Date().toISOString();
+    writeAtomic(path.join(this.storiesDir, `${s.id}.json`), s);
+    return s;
+  }
+  nextStoryId() {
+    const n = this.stories().map(s => parseInt(s.id.slice(2), 10)).reduce((a, b) => Math.max(a, b), 0);
+    return `S-${String(n + 1).padStart(3, '0')}`;
+  }
+  setStatus(s, status, msg) {
+    const from = s.status;
+    s.status = status;
+    this.saveStory(s);
+    this.event(s.id, 'status', msg || `${from} → ${status}`, { from, to: status });
+  }
+
+  // ---------- decisioni ----------
+  decisions() {
+    return fs.readdirSync(this.decisionsDir)
+      .filter(f => f.endsWith('.json'))
+      .map(f => JSON.parse(fs.readFileSync(path.join(this.decisionsDir, f), 'utf8')))
+      .sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+  }
+  decision(id) {
+    const f = path.join(this.decisionsDir, `${id}.json`);
+    return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : null;
+  }
+  saveDecision(d) { writeAtomic(path.join(this.decisionsDir, `${d.id}.json`), d); return d; }
+
+  /**
+   * Blocca la storia e apre una domanda nella Decision Inbox.
+   * options: [{ label, resume }]  resume = stato in cui riprende la storia se scegli quell'opzione
+   */
+  openDecision(story, { question, context = '', options, recommendation = null, raised_by, epic = null }) {
+    const n = this.decisions().length + 1;
+    const d = {
+      id: `D-${String(n).padStart(3, '0')}`,
+      story: story?.id ?? null,
+      epic,
+      raised_by,
+      question,
+      context,
+      options,
+      recommendation,
+      answer: null,
+      created_at: new Date().toISOString(),
+    };
+    this.saveDecision(d);
+    if (story) {
+      story.blocked_by = d.id;
+      this.setStatus(story, 'blocked', `In attesa di decisione ${d.id}: ${question}`);
+    } else {
+      this.event(null, 'decision', `Nuova decisione ${d.id}: ${question}`);
+    }
+    return d;
+  }
+
+  /** Chiamato dalla dashboard: registra la risposta e sblocca la storia. */
+  answerDecision(id, optionIndex, note = '') {
+    const d = this.decision(id);
+    if (!d) throw new Error(`Decisione ${id} non trovata`);
+    if (d.answer) throw new Error(`Decisione ${id} già risolta`);
+    const opt = d.options[optionIndex];
+    if (!opt) throw new Error('Opzione non valida');
+    d.answer = { option: optionIndex, label: opt.label, note, at: new Date().toISOString() };
+    this.saveDecision(d);
+    const s = d.story && this.story(d.story);
+    if (s) {
+      s.notes = s.notes || [];
+      s.notes.push(`Decisione ${d.id} — "${d.question}": scelto "${opt.label}"${note ? `. Nota: ${note}` : ''}`);
+      if (opt.reset_attempts) { s.attempts = 0; s.spec_rounds = 0; }
+      delete s.blocked_by;
+      this.setStatus(s, opt.resume, `Decisione ${d.id} risolta: ${opt.label}`);
+    } else {
+      this.event(null, 'decision', `Decisione ${d.id} risolta: ${opt.label}`);
+    }
+    return d;
+  }
+
+  // ---------- eventi ----------
+  event(story, type, msg, extra = {}) {
+    const e = { ts: new Date().toISOString(), story, type, msg, ...extra };
+    fs.appendFileSync(this.eventsFile, JSON.stringify(e) + '\n');
+    if (type !== 'tool') console.log(`[${e.ts.slice(11, 19)}] ${story || '-'} ${type}: ${msg}`);
+    return e;
+  }
+  events(limit = 500) {
+    if (!fs.existsSync(this.eventsFile)) return [];
+    const lines = fs.readFileSync(this.eventsFile, 'utf8').trim().split('\n').filter(Boolean);
+    return lines.slice(-limit).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  }
+}
+
+function writeAtomic(file, obj) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2));
+  fs.renameSync(tmp, file);
+}

@@ -1,0 +1,16 @@
+{
+  "name": "ai-factory",
+  "private": true,
+  "type": "module",
+  "description": "Factory di agenti Claude Code: storie verticali, test di accettazione rossi, implementazione, verifica indipendente.",
+  "scripts": {
+    "dashboard": "node dashboard/server.mjs",
+    "slice": "node orchestrator.mjs slice",
+    "run": "node orchestrator.mjs run",
+    "step": "node orchestrator.mjs run --once",
+    "status": "node orchestrator.mjs status",
+    "init-example": "node scripts/init-example.mjs",
+    "smoke": "node test/smoke.mjs"
+  },
+  "engines": { "node": ">=20" }
+}

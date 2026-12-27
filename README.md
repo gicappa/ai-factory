@@ -1,0 +1,111 @@
+# AI Factory con Claude Code
+
+Una factory che prende un'epica, la affetta in **storie verticali**, e per ciascuna scrive prima i **test di accettazione rossi**, poi l'implementazione, poi una **verifica indipendente**, e infine fa il merge su `main`. Ti interpella solo quando serve una decisione importante.
+
+```
+epica.md ─► Slicer ─► regole + Reviewer ─► storie "ready"
+                                                │
+   ┌────────────────────────────────────────────┘
+   ▼
+ ready ─► spec ─► implementing ─► verifying ─► done (merge su main)
+           │  test rossi   ▲  hook: test bloccati  │ gate + Verifier
+           │               └──────── rework ───────┘
+           └──────► blocked ◄── Decision Inbox (tu) ──► riprende
+```
+
+Non ha dipendenze: Node ≥ 20, git e il CLI `claude`.
+
+## Avvio rapido
+
+```bash
+cd factory
+npm run smoke                 # prova tutta la pipeline con un finto Claude (gratis, ~10 s)
+```
+
+```bash
+claude auth login             # oppure: claude setup-token && export CLAUDE_CODE_OAUTH_TOKEN=...
+```
+
+```bash
+npm run init-example          # copia example-project in work/ e ne fa un repository git
+```
+
+```bash
+npm run dashboard             # http://localhost:4400 — lascialo aperto in un terminale
+```
+
+```bash
+npm run slice -- ../work/example-project/backlog/todo.md
+```
+
+```bash
+npm run run                   # lavora finché ci sono storie; aspetta quando servono decisioni
+```
+
+`npm run step` fa avanzare di un solo passo, utile per osservare. `npm run status` stampa un riepilogo. Per ripartire da zero cancella `work/` e rilancia `npm run init-example`.
+
+Per usarla su un tuo progetto, cambia `project` (e togli `template`), `acceptanceTest` e `gates` in `factory/factory.config.json`. Il progetto deve essere un repository git con `.factory/` nel `.gitignore`. Un `CLAUDE.md` che descrive le convenzioni dei test aiuta molto gli agenti (vedi quello di esempio).
+
+## Come risponde ai tre problemi
+
+### 1. Specifiche tagliate in verticale
+
+- **`agents/slicer.md`** impone lo scheletro funzionante come prima storia, poi il taglio SPIDR (percorsi, dati, regole, interfacce), criteri DATO/QUANDO/ALLORA osservabili dall'esterno e al massimo 5 criteri per storia.
+- **`lib/slicing.mjs`** contiene le regole deterministiche: respinge titoli come "Crea il modello…" o che nominano strati tecnici, e criteri che verificano lo stato interno.
+- **`agents/reviewer.md`** è un secondo agente, con contesto pulito, che respinge le fette orizzontali, non dimostrabili o troppo grandi.
+- Le storie respinte tornano allo Slicer con il feedback, per al massimo `maxSliceRounds` giri. Quelle ancora respinte finiscono nella Decision Inbox.
+
+### 2. Verifica che la specifica sia soddisfatta
+
+| Livello | Dove |
+|---|---|
+| I test di accettazione sono scritti **prima** da un agente diverso, e devono essere **rossi** | `stepSpec` in `orchestrator.mjs` |
+| L'agente Spec può scrivere solo sotto `tests/` | `hooks/guard-acceptance.mjs` |
+| L'Implementer non può toccare `tests/acceptance/` (hook, più controllo su git con ripristino) | hook + `stepImplementing` |
+| L'Implementer non può terminare con i test rossi | `hooks/stop-gate.mjs` |
+| Gate deterministici: test della storia e suite completa | `stepVerifying` |
+| Verifier indipendente in sola lettura: una prova per ogni criterio, ricerca di test aggirati | `agents/verifier.md` |
+| Merge su `main` solo se è tutto verde; altrimenti rework con feedback, fino a `maxAttempts` | `rework()` |
+
+### 3. Interventi umani solo quando contano
+
+- **`policy/escalation.md`** è condivisa da tutti gli agenti. Dice quando chiedere (scelte irreversibili, sicurezza, costi, ambiguità di prodotto, conflitti) e quando decidere da soli e scrivere un ADR.
+- Le decisioni arrivano nella **Decision Inbox** della dashboard con opzioni e raccomandazione. La tua risposta, più una nota facoltativa, viene passata all'agente e la storia riparte.
+- Mentre una storia è bloccata, la factory continua con le altre che non ne dipendono.
+- Anche le storie che non convergono dopo `maxAttempts` tentativi finiscono nella Inbox.
+
+## Struttura
+
+```
+factory/
+  orchestrator.mjs        macchina a stati: slice / run / status
+  factory.config.json     progetto, comandi dei test, limiti
+  agents/*.md             prompt di sistema dei 5 ruoli
+  policy/escalation.md    quando disturbare l'umano
+  hooks/                  guardia sui test, gate sullo Stop, eventi per la dashboard
+  lib/                    stato su file, git/worktree, launcher degli agenti, regole di slicing
+  dashboard/              server senza dipendenze + UI (kanban, inbox, dettaglio, attività)
+  test/                   smoke test end-to-end con finto Claude
+example-project/          modello: API todo in Node con l'epica in backlog/todo.md (resta pulito)
+work/                     copia di lavoro su cui gira la factory (ignorata da git)
+```
+
+Lo stato vive in `<project>/.factory/`: `stories/*.json`, `decisions/*.json`, `events.jsonl` e i worktree delle storie in corso.
+
+## Un giro reale
+
+Sull'epica di esempio, con agenti Claude veri, la factory ha prodotto:
+
+- **6 storie verticali** dallo Slicer, con i due vincoli sul titolo (obbligatorio, massimo 200 caratteri) messi in storie separate;
+- **18 criteri su 18** soddisfatti, ognuno con una prova del Verifier, e una suite finale di 29 test verdi;
+- **2 ADR** scritti dall'Implementer per decisioni piccole, senza disturbare l'umano;
+- nessun rework e nessuna decisione richiesta, in 16 minuti, per circa 7,7 $ di agenti (1,1–1,4 $ a storia).
+
+Un limite emerso: per una storia l'Implementer ha aggiunto un comportamento non richiesto (un filtro simmetrico) e il Verifier non l'ha segnalato. Il controllo dello scope nel prompt del Verifier va reso più severo, se ti serve rigore su questo punto.
+
+## Note e limiti
+
+- **Permessi.** Gli agenti girano con `--permission-mode acceptEdits` e una allowlist di comandi per ruolo (`ROLES` in `lib/agent.mjs`). Se il tuo progetto usa altri comandi, ad esempio `pytest` o `docker`, aggiungili lì.
+- **Una storia alla volta.** È voluto: prima rendi affidabile il Verifier, poi parallelizza. I worktree separati sono già pronti per farlo.
+- **Test di accettazione via HTTP.** Per una UI web, sostituisci `acceptanceTest` con Playwright e dai al Verifier un browser, ad esempio con un MCP server.
+- **Costi.** Ogni evento `agent` registra il costo, e la dashboard mostra il totale.

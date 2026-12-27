@@ -1,0 +1,13 @@
+{
+  "project": "../work/example-project",
+  "template": "../example-project",
+  "mainBranch": "main",
+  "claudeBin": "claude",
+  "model": null,
+  "acceptanceTest": "node --test tests/acceptance/{story}.test.mjs",
+  "gates": ["npm test --silent"],
+  "maxAttempts": 3,
+  "maxSliceRounds": 2,
+  "agentTimeoutMinutes": 30,
+  "dashboardPort": 4400
+}

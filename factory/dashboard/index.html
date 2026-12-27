@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Factory</title>
+<style>
+  :root {
+    --bg: #f6f6f3; --panel: #ffffff; --ink: #1c1c1a; --muted: #6b6b66; --line: #e3e2dc;
+    --ok: #1f7a4d; --ok-bg: #e3f3ea; --bad: #b3261e; --bad-bg: #fbe7e5;
+    --warn: #8a5a00; --warn-bg: #fdf0d5; --run: #2457c5; --run-bg: #e5ecfb;
+    --mono: ui-monospace, "JetBrains Mono", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151514; --panel: #1e1e1c; --ink: #ecebe6; --muted: #9a9993; --line: #33332f;
+      --ok: #6fd3a0; --ok-bg: #173327; --bad: #ff8a80; --bad-bg: #3a1c1a;
+      --warn: #f2c26b; --warn-bg: #3a2e14; --run: #8fb0ff; --run-bg: #1c2747;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: baseline; gap: 24px; padding: 18px 24px 12px; flex-wrap: wrap; }
+  h1 { font-size: 18px; margin: 0; font-weight: 650; letter-spacing: -.01em; }
+  .stats { display: flex; gap: 20px; color: var(--muted); font-size: 13px; }
+  .stats b { color: var(--ink); font-variant-numeric: tabular-nums; font-weight: 600; }
+  .live { margin-left: auto; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.on { background: var(--ok); }
+  .progress { height: 4px; background: var(--line); margin: 0 24px 16px; border-radius: 2px; overflow: hidden; }
+  .progress > div { height: 100%; background: var(--ok); transition: width .4s; }
+
+  main { display: grid; grid-template-columns: 1fr 340px; gap: 16px; padding: 0 24px 24px; align-items: start; }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+
+  section.inbox { grid-column: 1 / -1; }
+  .inbox:empty { display: none; }
+  .decision { background: var(--warn-bg); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; }
+  .decision h3 { margin: 0 0 4px; font-size: 14px; }
+  .decision .meta { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  .decision pre { white-space: pre-wrap; font: 12px/1.4 var(--mono); background: var(--panel); border-radius: 6px; padding: 8px 10px; max-height: 160px; overflow: auto; margin: 0 0 10px; }
+  .decision .opts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .decision textarea { width: 100%; margin: 0 0 8px; font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: var(--panel); color: var(--ink); resize: vertical; min-height: 34px; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  button:hover { border-color: var(--muted); }
+  button.rec { border-color: var(--warn); font-weight: 600; }
+  button.rec::after { content: " · consigliata"; font-weight: 400; color: var(--muted); font-size: 12px; }
+
+  .board { display: grid; grid-template-columns: repeat(6, minmax(150px, 1fr)); gap: 10px; overflow-x: auto; }
+  .col { background: color-mix(in srgb, var(--panel) 55%, transparent); border: 1px solid var(--line); border-radius: 10px; padding: 10px; min-height: 160px; }
+  .col h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; display: flex; justify-content: space-between; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; margin-bottom: 8px; cursor: pointer; }
+  .card:hover { border-color: var(--muted); }
+  .card .id { font: 11px var(--mono); color: var(--muted); }
+  .card .t { margin-top: 2px; font-weight: 550; }
+  .card .pills { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .card .crit { display: flex; gap: 3px; margin-top: 7px; }
+  .card .crit span { flex: 1; height: 4px; border-radius: 2px; background: var(--line); }
+  .crit .pass { background: var(--ok) !important; } .crit .fail { background: var(--bad) !important; }
+  .card.running { border-color: var(--run); box-shadow: 0 0 0 2px var(--run-bg); }
+  .card.blocked { border-color: var(--warn); }
+  .pill { font-size: 11px; padding: 1px 6px; border-radius: 10px; }
+  .pill.run { background: var(--run-bg); color: var(--run); }
+  .pill.warn { background: var(--warn-bg); color: var(--warn); }
+  .pill.bad { background: var(--bad-bg); color: var(--bad); }
+
+  aside { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; }
+  aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+  .ev { font-size: 12px; padding: 4px 0; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 54px 46px 1fr; gap: 6px; }
+  .ev time, .ev .s { font-family: var(--mono); color: var(--muted); font-size: 11px; }
+  .ev.tool { color: var(--muted); }
+  .ev .m { overflow-wrap: anywhere; }
+
+  dialog { border: 1px solid var(--line); border-radius: 12px; padding: 0; width: min(860px, 94vw); max-height: 90vh; background: var(--panel); color: var(--ink); }
+  dialog::backdrop { background: rgba(0,0,0,.35); }
+  .dlg { padding: 20px 22px; overflow: auto; max-height: 90vh; }
+  .dlg h2 { margin: 0 0 2px; font-size: 17px; }
+  .dlg h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 18px 0 6px; }
+  .dlg .close { float: right; }
+  .gwt { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 6px; display: grid; grid-template-columns: 22px 1fr; gap: 8px; }
+  .gwt .k { font-weight: 600; font-size: 11px; color: var(--muted); }
+  .gwt .ev2 { grid-column: 2; font: 12px/1.4 var(--mono); color: var(--muted); white-space: pre-wrap; margin-top: 4px; }
+  .mark { font-weight: 700; } .mark.pass { color: var(--ok); } .mark.fail { color: var(--bad); } .mark.none { color: var(--muted); }
+  pre.box { white-space: pre-wrap; font: 12px/1.4 var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; max-height: 260px; overflow: auto; margin: 0; }
+  .empty { color: var(--muted); font-size: 13px; padding: 30px 0; text-align: center; grid-column: 1 / -1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AI Factory <span id="project" style="color:var(--muted);font-weight:400"></span></h1>
+  <div class="stats" id="stats"></div>
+  <div class="live"><span class="dot" id="dot"></span><span id="liveTxt">offline</span></div>
+</header>
+<div class="progress"><div id="bar" style="width:0"></div></div>
+<main>
+  <section class="inbox" id="inbox"></section>
+  <section class="board" id="board"></section>
+  <aside><h2>Attività</h2><div id="feed"></div></aside>
+</main>
+<dialog id="dlg"><div class="dlg" id="dlgBody"></div></dialog>
+
+<script>
+const COLS = [
+  ['ready', 'Pronte'], ['spec', 'Test rossi'], ['implementing', 'Sviluppo'],
+  ['verifying', 'Verifica'], ['done', 'Fatte'], ['blocked', 'Da decidere'],
+];
+const ROLE_LABEL = { slicer: 'slicer', reviewer: 'review', spec: 'spec', implementer: 'impl', verifier: 'verify' };
+let state = null;
+let openStory = null;
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const time = ts => new Date(ts).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+function running() {
+  // storia con un agente avviato e non ancora terminato
+  const live = {};
+  for (const e of state.events) {
+    if (e.type !== 'agent' || !e.story) continue;
+    if (e.msg.startsWith('▶')) live[e.story] = e.role; else delete live[e.story];
+  }
+  return live;
+}
+
+function render() {
+  const { stories, decisions, events } = state;
+  document.getElementById('project').textContent = `· ${state.project}`;
+  const active = stories.filter(s => s.status !== 'discarded');
+  const done = active.filter(s => s.status === 'done').length;
+  const cost = events.filter(e => e.cost).reduce((a, e) => a + e.cost, 0);
+  const reworks = events.filter(e => e.type === 'rework').length;
+  const open = decisions.filter(d => !d.answer);
+  document.getElementById('stats').innerHTML = [
+    `<span><b>${done}/${active.length}</b> storie fatte</span>`,
+    `<span><b>${open.length}</b> decisioni aperte</span>`,
+    `<span><b>${reworks}</b> rework</span>`,
+    `<span><b>$${cost.toFixed(2)}</b> costo agenti</span>`,
+  ].join('');
+  document.getElementById('bar').style.width = active.length ? `${(done / active.length) * 100}%` : '0';
+
+  // Decision Inbox
+  document.getElementById('inbox').innerHTML = open.map(d => `
+    <div class="decision" data-id="${d.id}">
+      <h3>${esc(d.question)}</h3>
+      <div class="meta">${d.id} · ${d.story ? `storia ${d.story}` : 'epica'} · sollevata da ${esc(d.raised_by)} · ${time(d.created_at)}</div>
+      ${d.context ? `<pre>${esc(d.context)}</pre>` : ''}
+      <textarea placeholder="Nota facoltativa per l'agente (contesto, suggerimento…)"></textarea>
+      <div class="opts">${d.options.map((o, i) =>
+        `<button data-opt="${i}" class="${d.recommendation === i ? 'rec' : ''}">${esc(o.label)}</button>`).join('')}</div>
+    </div>`).join('');
+
+  // Kanban
+  const live = running();
+  const board = document.getElementById('board');
+  if (!active.length) {
+    board.innerHTML = `<div class="empty">Nessuna storia. Esegui <code>npm run slice -- ../work/example-project/backlog/todo.md</code></div>`;
+  } else {
+    board.innerHTML = COLS.map(([st, label]) => {
+      const list = active.filter(s => s.status === st);
+      return `<div class="col"><h2>${label}<span>${list.length}</span></h2>${list.map(card(live)).join('')}</div>`;
+    }).join('');
+  }
+
+  // Feed
+  const showTools = events.slice(-400);
+  document.getElementById('feed').innerHTML = showTools.slice().reverse().slice(0, 200).map(e => `
+    <div class="ev ${e.type}"><time>${time(e.ts).slice(0, 8)}</time><span class="s">${esc(e.story || '·')}</span>
+    <span class="m">${e.type === 'tool' ? `<span style="opacity:.7">${esc(ROLE_LABEL[e.role] || e.role || '')}</span> ` : ''}${esc(e.msg)}</span></div>`).join('');
+
+  if (openStory) showStory(openStory, false);
+}
+
+const card = live => s => {
+  const v = s.verification?.criteria || [];
+  const marks = s.criteria.map((c, i) => v[i]?.result || '');
+  const role = live[s.id];
+  const pills = [
+    role ? `<span class="pill run">${ROLE_LABEL[role] || role}…</span>` : '',
+    s.attempts ? `<span class="pill ${s.attempts >= state.maxAttempts - 1 ? 'bad' : 'warn'}">${s.attempts} rework</span>` : '',
+    s.blocked_by ? `<span class="pill warn">${s.blocked_by}</span>` : '',
+  ].join(' ');
+  return `<div class="card ${role ? 'running' : ''} ${s.status === 'blocked' ? 'blocked' : ''}" data-story="${s.id}">
+    <div class="id">${s.id}</div>
+    <div class="t">${esc(s.title)}</div>
+    ${pills.trim() ? `<div class="pills">${pills}</div>` : ''}
+    <div class="crit">${marks.map(m => `<span class="${m}"></span>`).join('')}</div>
+  </div>`;
+};
+
+async function showStory(id, open = true) {
+  const s = state.stories.find(x => x.id === id);
+  if (!s) return;
+  openStory = id;
+  const v = s.verification;
+  const crit = s.criteria.map((c, i) => {
+    const r = v?.criteria?.[i];
+    const mk = r ? (r.result === 'pass' ? '✓' : '✗') : '○';
+    return `<div class="gwt"><span class="mark ${r?.result || 'none'}">${mk}</span><div>
+      <div><span class="k">DATO</span> ${esc(c.given)}</div>
+      <div><span class="k">QUANDO</span> ${esc(c.when)}</div>
+      <div><span class="k">ALLORA</span> ${esc(c.then)}</div></div>
+      ${r ? `<div class="ev2">${esc(r.evidence)}</div>` : ''}</div>`;
+  }).join('');
+  const evs = state.events.filter(e => e.story === id && e.type !== 'tool').slice(-40).reverse();
+  const body = document.getElementById('dlgBody');
+  body.innerHTML = `
+    <button class="close" onclick="closeDlg()">Chiudi</button>
+    <div style="font:12px var(--mono);color:var(--muted)">${s.id} · ${s.status}${s.depends_on?.length ? ` · dipende da ${s.depends_on.join(', ')}` : ''}</div>
+    <h2>${esc(s.title)}</h2>
+    <p style="margin:6px 0 0">Come <b>${esc(s.as_a)}</b>, voglio ${esc(s.i_want)}, così che ${esc(s.so_that)}.</p>
+    <p style="color:var(--muted);font-size:13px;margin:6px 0 0">${esc(s.slice_rationale || '')}</p>
+    <h3>Criteri di accettazione ${v ? `· verifica del tentativo ${v.attempt}: <b style="color:var(--${v.verdict === 'pass' ? 'ok' : 'bad'})">${v.verdict}</b>` : ''}</h3>
+    ${crit}
+    ${v?.issues?.length ? `<h3>Osservazioni del Verifier</h3><pre class="box">${esc(v.issues.map(i => '• ' + i).join('\n'))}</pre>` : ''}
+    ${s.notes?.length ? `<h3>Decisioni prese</h3><pre class="box">${esc(s.notes.join('\n'))}</pre>` : ''}
+    ${s.history?.length ? `<h3>Rework</h3>${s.history.slice().reverse().map(h => `<pre class="box" style="margin-bottom:6px">#${h.attempt} · ${time(h.at)}\n${esc(h.reason)}</pre>`).join('')}` : ''}
+    <h3>Modifiche</h3><pre class="box" id="diff">…</pre>
+    <h3>Eventi</h3>${evs.map(e => `<div class="ev"><time>${time(e.ts).slice(0, 8)}</time><span class="s">${e.type}</span><span class="m">${esc(e.msg)}${e.output ? `<pre class="box" style="margin-top:4px">${esc(e.output)}</pre>` : ''}</span></div>`).join('')}
+  `;
+  const dlg = document.getElementById('dlg');
+  if (open && !dlg.open) dlg.showModal();
+  const r = await fetch(`/api/stories/${id}/diff`).then(r => r.json()).catch(() => ({ diff: '' }));
+  const el = document.getElementById('diff'); if (el) el.textContent = r.diff;
+}
+function closeDlg() { openStory = null; document.getElementById('dlg').close(); }
+document.getElementById('dlg').addEventListener('close', () => { openStory = null; });
+
+document.addEventListener('click', async e => {
+  const c = e.target.closest('.card');
+  if (c) return showStory(c.dataset.story);
+  const b = e.target.closest('.decision button');
+  if (b) {
+    const box = b.closest('.decision');
+    const note = box.querySelector('textarea').value;
+    b.disabled = true;
+    const r = await fetch(`/api/decisions/${box.dataset.id}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ option: Number(b.dataset.opt), note }),
+    }).then(r => r.json());
+    if (r.error) alert(r.error);
+    load();
+  }
+});
+
+async function load() {
+  state = await fetch('/api/state').then(r => r.json());
+  render();
+}
+function connect() {
+  const es = new EventSource('/api/stream');
+  es.onopen = () => { dot.classList.add('on'); liveTxt.textContent = 'live'; };
+  es.addEventListener('change', load);
+  es.onerror = () => { dot.classList.remove('on'); liveTxt.textContent = 'riconnessione…'; };
+}
+const dot = document.getElementById('dot'), liveTxt = document.getElementById('liveTxt');
+load(); connect();
+</script>
+</body>
+</html>

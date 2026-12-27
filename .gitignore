@@ -1,0 +1,4 @@
+# copie di lavoro su cui gira la factory (vedi npm run init-example)
+work/
+node_modules/
+.factory/
