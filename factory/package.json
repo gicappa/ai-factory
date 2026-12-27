@@ -5,6 +5,7 @@
   "description": "Factory di agenti Claude Code: storie verticali, test di accettazione rossi, implementazione, verifica indipendente.",
   "scripts": {
     "dashboard": "node dashboard/server.mjs",
+    "new": "node scripts/new-project.mjs",
     "slice": "node orchestrator.mjs slice",
     "run": "node orchestrator.mjs run",
     "step": "node orchestrator.mjs run --once",
@@ -12,5 +13,7 @@
     "init-example": "node scripts/init-example.mjs",
     "smoke": "node test/smoke.mjs"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  }
 }

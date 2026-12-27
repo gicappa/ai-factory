@@ -1,0 +1,6 @@
+{
+  "description": "API HTTP in Node.js senza dipendenze, test con node:test",
+  "acceptanceTest": "node --test tests/acceptance/{story}.test.mjs",
+  "gates": ["npm test --silent"],
+  "extraTools": []
+}

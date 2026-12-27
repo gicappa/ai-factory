@@ -4,6 +4,7 @@
 //   node orchestrator.mjs slice <epic.md>   affetta un'epica in storie verticali
 //   node orchestrator.mjs run [--once]      porta avanti le storie finché ce ne sono
 //   node orchestrator.mjs status            riepilogo testuale
+//   (aggiungi --project <nome> per lavorare su un progetto creato con `npm run new`)
 //
 // Ciclo di vita di una storia:
 //   ready → spec (test rossi) → implementing → verifying (gate + Verifier) → done (merge su main)
@@ -11,7 +12,7 @@
 //   in qualunque momento → blocked (Decision Inbox) → riprende dallo stato scelto
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadConfig, Store } from './lib/store.mjs';
+import { loadConfig, Store, USER_CWD } from './lib/store.mjs';
 import { Git } from './lib/git.mjs';
 import { runAgent, takeDecisionRequest, DECISION_FILE } from './lib/agent.mjs';
 import { sh, tail } from './lib/shell.mjs';
@@ -25,7 +26,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // ───────────────────────────── slicing ─────────────────────────────
 
 async function slice(epicFile, extraNotes = []) {
-  const epicPath = path.resolve(epicFile);
+  const epicPath = path.resolve(USER_CWD, epicFile);
   const epic = fs.readFileSync(epicPath, 'utf8');
   const existing = store.stories().filter(s => s.status !== 'discarded');
   const existingText = existing.length
@@ -345,6 +346,6 @@ if (cmd === 'slice' && arg) await slice(arg);
 else if (cmd === 'run') await run({ once: process.argv.includes('--once') });
 else if (cmd === 'status') status();
 else {
-  console.log('Uso:\n  node orchestrator.mjs slice <epic.md>\n  node orchestrator.mjs run [--once]\n  node orchestrator.mjs status');
+  console.log('Uso:\n  node orchestrator.mjs [--project <nome>] slice <epic.md>\n  node orchestrator.mjs [--project <nome>] run [--once]\n  node orchestrator.mjs [--project <nome>] status');
   process.exit(1);
 }

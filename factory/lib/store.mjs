@@ -9,9 +9,47 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const FACTORY_DIR = path.resolve(here, '..');
 
+export const PROJECTS_DIR = path.join(FACTORY_DIR, 'projects');
+
+/** Cartella da cui l'utente ha lanciato il comando (npm run cambia cwd nella cartella della factory). */
+export const USER_CWD = process.env.INIT_CWD || process.cwd();
+
+/**
+ * Quale progetto usare, in ordine di priorità:
+ *   --project <nome>     → projects/<nome>.config.json (l'opzione viene tolta da process.argv)
+ *   FACTORY_PROJECT=<nome>
+ *   FACTORY_CONFIG=<file>
+ *   factory.config.json  (il progetto di esempio)
+ */
+export function configFile() {
+  const i = process.argv.indexOf('--project');
+  let name = process.env.FACTORY_PROJECT;
+  if (i !== -1) {
+    name = process.argv[i + 1];
+    process.argv.splice(i, 2);
+    if (!name) { console.error('✖ --project richiede il nome del progetto'); process.exit(1); }
+  }
+  if (name) {
+    const f = path.join(PROJECTS_DIR, `${name}.config.json`);
+    if (!fs.existsSync(f)) {
+      const known = fs.existsSync(PROJECTS_DIR) ? fs.readdirSync(PROJECTS_DIR).filter(x => x.endsWith('.config.json')).map(x => x.replace('.config.json', '')) : [];
+      console.error(`✖ Progetto "${name}" non trovato. Progetti: ${known.join(', ') || '(nessuno: creane uno con npm run new)'}`);
+      process.exit(1);
+    }
+    return f;
+  }
+  if (process.env.FACTORY_CONFIG) return path.resolve(USER_CWD, process.env.FACTORY_CONFIG);
+  return path.join(FACTORY_DIR, 'factory.config.json');
+}
+
+let cached = null;
 export function loadConfig() {
-  const file = process.env.FACTORY_CONFIG || path.join(FACTORY_DIR, 'factory.config.json');
+  if (cached) return cached;
+  const file = configFile();
   const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+  cfg.configFile = file;
+  cfg.extraTools = cfg.extraTools || [];
+  cached = cfg;
   cfg.project = path.resolve(path.dirname(file), cfg.project);
   if (cfg.template) cfg.template = path.resolve(path.dirname(file), cfg.template);
   cfg.stateDir = path.join(cfg.project, '.factory');

@@ -129,7 +129,8 @@ export function runAgent(cfg, store, { role, storyId, cwd, prompt, env = {} }) {
     '--permission-mode', 'acceptEdits',
     '--append-system-prompt', system,
     '--settings', hookSettings(),
-    '--allowedTools', ...def.tools];
+    // gli strumenti del progetto (pytest, cargo…) vanno solo ai ruoli che eseguono comandi
+    '--allowedTools', ...def.tools, ...(def.tools.some(t => t.startsWith('Bash')) ? cfg.extraTools : [])];
   if (def.disallow.length) args.push('--disallowedTools', ...def.disallow);
   if (def.schema) args.push('--json-schema', JSON.stringify(SCHEMAS[def.schema]));
   if (cfg.model) args.push('--model', cfg.model);

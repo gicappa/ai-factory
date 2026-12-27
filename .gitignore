@@ -2,3 +2,5 @@
 work/
 node_modules/
 .factory/
+# configurazioni dei tuoi progetti (contengono percorsi locali): create da npm run new
+factory/projects/

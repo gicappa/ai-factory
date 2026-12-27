@@ -44,7 +44,38 @@ npm run run                   # lavora finché ci sono storie; aspetta quando se
 
 `npm run step` fa avanzare di un solo passo, utile per osservare. `npm run status` stampa un riepilogo. Per ripartire da zero cancella `work/` e rilancia `npm run init-example`.
 
-Per usarla su un tuo progetto, cambia `project` (e togli `template`), `acceptanceTest` e `gates` in `factory/factory.config.json`. Il progetto deve essere un repository git con `.factory/` nel `.gitignore`. Un `CLAUDE.md` che descrive le convenzioni dei test aiuta molto gli agenti (vedi quello di esempio).
+## Un nuovo progetto
+
+```bash
+npm run new -- ~/code/mio-progetto --epic ~/epiche/prima-epica.md
+```
+
+Con una **cartella nuova o vuota**, il comando:
+- crea il progetto dallo scheletro funzionante dello stack (`--stack node`, l'unico per ora), cioè l'app che parte, l'helper che la avvia nei test e un test verde;
+- aggiunge un `CLAUDE.md` da completare con le regole del tuo dominio e una guida per scrivere le epiche in `backlog/README.md`;
+- inizializza git con il primo commit e controlla che la suite sia verde.
+
+Con un **repository git esistente** non tocca il codice. Aggiunge `.factory/` al `.gitignore` con un commit e ti segnala cosa manca: `CLAUDE.md`, `tests/acceptance/`, i comandi dei test da verificare.
+
+In entrambi i casi scrive `factory/projects/<nome>.config.json`, che git ignora perché contiene percorsi locali, con una porta della dashboard libera. Da lì in poi, ogni comando prende `--project <nome>`:
+
+```bash
+npm run dashboard -- --project mio-progetto
+```
+
+```bash
+npm run slice -- --project mio-progetto ~/code/mio-progetto/backlog/prima-epica.md
+```
+
+```bash
+npm run run -- --project mio-progetto
+```
+
+In alternativa a `--project` puoi usare la variabile `FACTORY_PROJECT=<nome>`. Opzioni del comando: `--name` (di default il nome della cartella), `--stack`, `--epic`, `--port`.
+
+**Altri stack.** Uno stack è una cartella `factory/templates/<stack>/` che contiene:
+- `files/`, lo scheletro, dove `{{name}}` viene sostituito con il nome del progetto;
+- `stack.json`, con `acceptanceTest`, `gates` ed `extraTools`. Questi ultimi sono i comandi in più che gli agenti possono eseguire, per esempio `["Bash(pytest *)", "Bash(uv *)"]`.
 
 ## Come risponde ai tre problemi
 
@@ -86,6 +117,9 @@ factory/
   lib/                    stato su file, git/worktree, launcher degli agenti, regole di slicing
   dashboard/              server senza dipendenze + UI (kanban, inbox, dettaglio, attività)
   test/                   smoke test end-to-end con finto Claude
+  scripts/new-project.mjs npm run new: inizializza un progetto
+  templates/<stack>/      scheletri funzionanti per i nuovi progetti
+  projects/               configurazioni dei tuoi progetti (ignorata da git)
 example-project/          modello: API todo in Node con l'epica in backlog/todo.md (resta pulito)
 work/                     copia di lavoro su cui gira la factory (ignorata da git)
 ```
@@ -105,7 +139,7 @@ Un limite emerso: per una storia l'Implementer ha aggiunto un comportamento non 
 
 ## Note e limiti
 
-- **Permessi.** Gli agenti girano con `--permission-mode acceptEdits` e una allowlist di comandi per ruolo (`ROLES` in `lib/agent.mjs`). Se il tuo progetto usa altri comandi, ad esempio `pytest` o `docker`, aggiungili lì.
+- **Permessi.** Gli agenti girano con `--permission-mode acceptEdits` e una allowlist di comandi per ruolo (`ROLES` in `lib/agent.mjs`). Se il tuo progetto usa altri comandi, ad esempio `pytest` o `docker`, aggiungili in `extraTools` nella sua configurazione.
 - **Una storia alla volta.** È voluto: prima rendi affidabile il Verifier, poi parallelizza. I worktree separati sono già pronti per farlo.
 - **Test di accettazione via HTTP.** Per una UI web, sostituisci `acceptanceTest` con Playwright e dai al Verifier un browser, ad esempio con un MCP server.
 - **Costi.** Ogni evento `agent` registra il costo, e la dashboard mostra il totale.
