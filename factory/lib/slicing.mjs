@@ -1,9 +1,11 @@
 // Controlli deterministici sulle fette. Sono il primo filtro, prima del reviewer LLM:
 // costano zero e intercettano i casi più comuni di taglio orizzontale.
 
-const TECH = /\b(tabell[ae]|table|schema|database|db|endpoint|api|rest|model(lo)?|migration|migrazione|componente|component|backend|frontend|orm|dto|controller|repository|servizio|service|classe|class|css|redux|store|infrastruttura|pipeline|ci)\b/i;
+const TECH = /\b(tabell[ae]|table|schema|database|db|endpoint|api|model(lo)?|migration|migrazione|componente|component|backend|frontend|orm|dto|controller|repository|css|redux|infrastruttura|pipeline)\b/i;
 const HORIZONTAL_TITLE = /^(crea(re)?|create|setup|set up|configura(re)?|scaffold|refactor|aggiungi (la |il |lo |l')?(tabella|colonna|endpoint|model|schema)|implementa(re)? (il |la |lo |l')?(model|tabella|endpoint|servizio|backend|frontend|db|database|schema))/i;
 
+// Solo regole senza falsi positivi noti: il giudizio sui criteri ("osservabile o interno?") spetta al
+// reviewer. Una regex sul "then" respingeva criteri validi come "il servizio di prova ha ricevuto...".
 export function ruleCheck(story) {
   const problems = [];
   const t = story.title || '';
@@ -15,8 +17,6 @@ export function ruleCheck(story) {
   if (c.length > 5) problems.push(`${c.length} criteri: oltre 5 la fetta è troppo grande, tagliala ancora (per percorso, dato o regola).`);
   c.forEach((k, i) => {
     for (const f of ['given', 'when', 'then']) if (!k?.[f]?.trim()) problems.push(`Criterio ${i + 1}: manca "${f}".`);
-    if (k?.then && TECH.test(k.then) && !/\b(vede|riceve|ottiene|risponde|mostra|sees|gets|receives|status|risposta|response)\b/i.test(k.then))
-      problems.push(`Criterio ${i + 1}: il "then" verifica un dettaglio interno ("${k.then}"), non un comportamento osservabile.`);
   });
   return problems;
 }
@@ -29,6 +29,7 @@ export function storyToText(s) {
     '## Criteri di accettazione',
     ...s.criteria.map((c, i) => `${i + 1}. DATO ${c.given}\n   QUANDO ${c.when}\n   ALLORA ${c.then}`),
   ];
+  if (s.review_notes?.length) lines.push('', '## Rilievi del reviewer da rispettare', ...s.review_notes.map(n => `- ${n}`));
   if (s.notes?.length) lines.push('', '## Note e decisioni già prese', ...s.notes.map(n => `- ${n}`));
   return lines.join('\n');
 }

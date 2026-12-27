@@ -94,18 +94,26 @@ async function slice(epicFile, extraNotes = []) {
       created_at: new Date().toISOString(),
     });
     store.event(story.id, 'status', `creata: ${story.title}`);
-    if (verdicts[s.key]?.length) {
-      store.openDecision(story, {
-        raised_by: 'reviewer',
-        question: `La fetta "${story.title}" non ha passato la validazione dopo ${cfg.maxSliceRounds} giri. Che faccio?`,
-        context: verdicts[s.key].map(x => `• ${x}`).join('\n'),
-        options: [
-          { label: 'Accettala così', resume: 'ready' },
-          { label: 'Scartala', resume: 'discarded' },
-        ],
-        recommendation: 1,
-      });
-    }
+  }
+  for (const s of result.stories) {
+    if (!verdicts[s.key]?.length) continue;
+    const story = store.story(keyToId[s.key]);
+    // i rilievi restano nella storia: se l'accetti, lo Spec li legge e ne tiene conto nei test
+    story.review_notes = verdicts[s.key];
+    store.saveStory(story);
+    const deps = result.stories.filter(o => (o.depends_on || []).includes(s.key)).map(o => keyToId[o.key]);
+    store.openDecision(story, {
+      raised_by: 'reviewer',
+      question: `La fetta "${story.title}" ha ancora dei rilievi dopo ${cfg.maxSliceRounds} giri. Che faccio?`,
+      context: verdicts[s.key].map(x => `• ${x}`).join('\n') +
+        (deps.length ? `\n\nDipendono da questa storia: ${deps.join(', ')}. Se la scarti, la factory ti chiederà cosa fare di loro.` : ''),
+      options: [
+        { label: 'Accettala: lo Spec terrà conto dei rilievi nei test di accettazione', resume: 'ready' },
+        { label: 'Accettala così e ignora i rilievi', resume: 'ready', clear_review_notes: true },
+        { label: 'Scartala', resume: 'discarded' },
+      ],
+      recommendation: 0,
+    });
   }
   console.log(`Create ${result.stories.length} storie.`);
 }
@@ -123,12 +131,26 @@ function nextActionable() {
   return null;
 }
 
+// Un agente può dire cosa succede alla storia per ogni opzione: senza `outcome` la storia
+// torna allo stesso agente. "discard" la scarta, "already_done" la manda in verifica così com'è
+// (gate + Verifier + merge), per esempio quando il comportamento esiste già.
+const OUTCOMES = { retry: null, discard: 'discarded', already_done: 'verifying' };
+
 function blockFromAgent(story, req, role, resume) {
+  const options = (req.options?.length ? req.options : ['Procedi']).map(o => {
+    const { label, outcome = 'retry' } = typeof o === 'string' ? { label: o } : o;
+    const to = OUTCOMES[outcome] === undefined ? null : OUTCOMES[outcome];
+    if (to === 'verifying' && role === 'verifier') return { label, resume };
+    return { label: String(label), resume: to || resume };
+  });
+  // L'umano deve poter sempre chiudere la storia, qualunque opzione abbia proposto l'agente.
+  if (!options.some(o => o.resume === 'discarded')) options.push({ label: 'Scarta la storia', resume: 'discarded' });
+  if (role === 'spec') story.spec_sha = repo.head(repo.worktree(story.id));
   store.openDecision(story, {
     raised_by: role,
     question: req.question,
     context: req.context || '',
-    options: (req.options || ['Procedi']).map(label => ({ label, resume })),
+    options,
     recommendation: req.recommendation ?? null,
   });
 }
@@ -150,15 +172,32 @@ async function stepSpec(s) {
 
   const r = await runAgent(cfg, store, { role: 'spec', storyId: s.id, cwd: wt, prompt });
   const req = takeDecisionRequest(wt);
-  if (req) return blockFromAgent(s, req, 'spec', 'spec');
+  if (req) {
+    // i test scritti fin qui restano nel branch: servono se l'umano dice che la storia è già fatta
+    repo.commitAll(wt, `test(${s.id}): acceptance tests for "${s.title}" (in attesa di decisione)`);
+    return blockFromAgent(s, req, 'spec', 'spec');
+  }
   if (!r.ok) return retryOrBlock(s, 'spec', `Agente Spec fallito: ${r.error}`);
 
   repo.commitAll(wt, `test(${s.id}): acceptance tests for "${s.title}"`);
 
   // I test devono essere ROSSI prima dell'implementazione, altrimenti non provano niente.
+  // Se passano già, o il test è sbagliato o il comportamento esiste già: lo decide l'umano,
+  // perché ritentare con lo stesso criterio dà sempre lo stesso risultato.
   const red = sh(acceptanceCmd(s), wt);
   if (red.code === 0) {
-    return retryOrBlock(s, 'spec', `I test di accettazione passano già senza implementazione: non stanno verificando il nuovo comportamento.\n${tail(red.out, 20)}`);
+    s.spec_sha = repo.head(wt);
+    return store.openDecision(s, {
+      raised_by: 'orchestrator',
+      question: `I test di accettazione di ${s.id} passano già, senza nuovo codice. La storia è già fatta?`,
+      context: `Lo Spec ha scritto i test, ma passano prima dell'implementazione. O il comportamento esiste già (per esempio l'ha portato una storia precedente), o i test non verificano davvero il criterio.\n${tail(red.out, 20)}`,
+      options: [
+        { label: 'È già fatta: tieni i test come regressione, verificala e fai il merge', resume: 'verifying' },
+        { label: 'I test sono sbagliati: riscrivili (scrivi un suggerimento nella nota)', resume: 'spec', reset_attempts: true },
+        { label: 'Scartala senza merge', resume: 'discarded' },
+      ],
+      recommendation: 0,
+    });
   }
   if (/Could not find|Cannot find module|no such file|ENOENT/i.test(red.out) && !/assert|expected|actual/i.test(red.out)) {
     return retryOrBlock(s, 'spec', `Il comando dei test non trova il file dei test:\n${tail(red.out, 20)}`);
@@ -287,7 +326,54 @@ function retryOrBlock(s, stage, reason) {
   store.saveStory(s);
 }
 
+const FINISHED = ['done', 'discarded'];
+
+// Pulizia e storie orfane. Una storia che dipende da una storia scartata non potrà mai partire:
+// invece di aspettare per sempre, la factory chiede all'umano cosa fare.
+function housekeeping() {
+  const all = store.stories();
+  for (const s of all.filter(s => s.status === 'discarded')) {
+    if (fs.existsSync(repo.worktree(s.id))) {
+      repo.removeWorktree(s.id);
+      store.event(s.id, 'status', 'worktree rimosso (storia scartata, il branch resta per consultazione)');
+    }
+  }
+  // una storia scartata su cui l'umano sta già decidendo non conta: se la recupera, toccherà alle sue dipendenze
+  const waiting = o => !FINISHED.includes(o.status) && !(o.status === 'blocked' && o.discard_review);
+  const dependents = id => all.filter(o => waiting(o) && (o.depends_on || []).includes(id));
+  for (const x of all.filter(s => s.status === 'discarded')) {
+    const direct = dependents(x.id);
+    if (!direct.length) continue;
+    const transitive = new Set();
+    const visit = id => { for (const o of dependents(id)) if (!transitive.has(o.id)) { transitive.add(o.id); visit(o.id); } };
+    visit(x.id);
+    const names = direct.map(o => `${o.id} "${o.title}"`).join(', ');
+    x.discard_review = true;
+    if (!x.review_notes) {
+      // storie scartate allo slicing prima che i rilievi venissero salvati nella storia
+      const rv = store.decisions().find(d => d.story === x.id && d.raised_by === 'reviewer');
+      const notes = (rv?.context || '').split('\n').filter(l => l.startsWith('• ')).map(l => l.slice(2))
+        .filter(l => !/il "then" verifica un dettaglio interno/.test(l)); // regola tolta: dava falsi positivi
+      if (notes.length) x.review_notes = notes;
+    }
+    store.openDecision(x, {
+      raised_by: 'orchestrator',
+      question: `${x.id} "${x.title}" è scartata, ma ${direct.length === 1 ? 'una storia dipende' : `${direct.length} storie dipendono`} da lei: ${direct.map(o => o.id).join(', ')}. Che faccio?`,
+      context: `Finché ${x.id} è scartata, queste storie non possono partire: ${names}.${transitive.size > direct.length ? `\nA catena ne aspettano altre: ${[...transitive].filter(id => !direct.some(o => o.id === id)).join(', ')}.` : ''}\n\nStoria scartata:\n${storyToText(x)}`,
+      options: [
+        { label: `Recupera ${x.id}: rimettila in coda (le note con i rilievi passano allo Spec)`, resume: 'ready', reset_attempts: true },
+        { label: `Le storie dipendenti procedono senza ${x.id}`, resume: 'discarded', drop_dependency_from: direct.map(o => o.id) },
+        { label: `Scarta anche le storie che dipendono da ${x.id} (${[...transitive].join(', ')})`, resume: 'discarded', discard_stories: [...transitive] },
+      ],
+      recommendation: 0,
+    });
+    return true;
+  }
+  return false;
+}
+
 async function step() {
+  if (housekeeping()) return true;
   // decisioni sull'epica risolte → rifai lo slicing con la risposta
   for (const d of store.decisions().filter(d => d.epic && d.answer && !d.consumed)) {
     d.consumed = true; store.saveDecision(d);
@@ -326,6 +412,18 @@ async function run({ once = false } = {}) {
       store.event(null, 'factory', `■ nessun lavoro rimasto (${all.filter(s => s.status === 'done').length} storie completate)`);
       break;
     }
+    if (!open.length) {
+      // nessuna decisione da aspettare e nessuna storia può partire: è uno stallo, non un'attesa
+      const ids = new Set(all.map(s => s.id));
+      const why = pending.map(s => {
+        const waits = (s.depends_on || []).filter(d => !ids.has(d) || store.story(d).status !== 'done')
+          .map(d => ids.has(d) ? `${d} (${store.story(d).status})` : `${d} (non esiste)`);
+        return `${s.id} aspetta ${waits.join(', ') || '?'}`;
+      });
+      store.event(null, 'factory', `✖ stallo: nessuna storia può partire e non ci sono decisioni aperte.\n${why.join('\n')}\nCorreggi le dipendenze, oppure usa \`reopen\` o \`discard\`.`);
+      process.exitCode = 2;
+      break;
+    }
     if (!idleNoticed) {
       store.event(null, 'factory', `in attesa: ${open.length} decisioni aperte, ${pending.length} storie non finite`);
       idleNoticed = true;
@@ -341,11 +439,27 @@ function status() {
   if (open.length) console.log(`\nDecisioni aperte:\n${open.map(d => `  ${d.id} (${d.story || 'epica'}) ${d.question}`).join('\n')}`);
 }
 
+// Interventi manuali sullo stato, al posto di modificare i file JSON a mano.
+function setByHand(id, to) {
+  const s = store.story(id);
+  if (!s) { console.error(`✖ Storia ${id} non trovata`); process.exit(1); }
+  if (s.status === 'blocked' || (s.blocked_by && store.decision(s.blocked_by) && !store.decision(s.blocked_by).answer)) {
+    console.error(`✖ ${id} aspetta la decisione ${s.blocked_by}: rispondi dalla dashboard.`); process.exit(1);
+  }
+  if (s.status === 'done') { console.error(`✖ ${id} è già integrata su ${cfg.mainBranch}.`); process.exit(1); }
+  if (to === 'ready') { s.attempts = 0; s.spec_rounds = 0; s.spec_feedback = null; s.feedback = null; }
+  if (to === 'discarded') repo.removeWorktree(id);
+  store.setStatus(s, to, `${to === 'ready' ? 'rimessa in coda' : 'scartata'} a mano`);
+  console.log(`${id}: ${to}`);
+}
+
 const [cmd, arg] = process.argv.slice(2);
 if (cmd === 'slice' && arg) await slice(arg);
+else if (cmd === 'reopen' && arg) setByHand(arg, 'ready');
+else if (cmd === 'discard' && arg) setByHand(arg, 'discarded');
 else if (cmd === 'run') await run({ once: process.argv.includes('--once') });
 else if (cmd === 'status') status();
 else {
-  console.log('Uso:\n  node orchestrator.mjs [--project <nome>] slice <epic.md>\n  node orchestrator.mjs [--project <nome>] run [--once]\n  node orchestrator.mjs [--project <nome>] status');
+  console.log('Uso:\n  node orchestrator.mjs [--project <nome>] slice <epic.md>\n  node orchestrator.mjs [--project <nome>] run [--once]\n  node orchestrator.mjs [--project <nome>] status\n  node orchestrator.mjs [--project <nome>] reopen <S-xxx>   rimette in coda una storia scartata\n  node orchestrator.mjs [--project <nome>] discard <S-xxx>  scarta una storia');
   process.exit(1);
 }

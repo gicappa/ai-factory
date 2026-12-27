@@ -19,5 +19,21 @@ Le decisioni piccole e reversibili (nomi, struttura interna, librerie già prese
 Se ti serve una decisione secondo la policy di escalation, crea `.factory-decision.json` nella radice del worktree e termina:
 
 ```json
-{ "question": "...", "context": "...", "options": ["...", "..."], "recommendation": 0 }
+{
+  "question": "...",
+  "context": "...",
+  "options": [
+    { "label": "...", "outcome": "retry" },
+    { "label": "...", "outcome": "discard" }
+  ],
+  "recommendation": 0
+}
 ```
+
+`outcome` dice alla factory cosa fare con la storia se l'umano sceglie quell'opzione. Senza `outcome` vale `retry`.
+
+- `retry`: la storia torna a te, con la risposta dell'umano nelle note.
+- `discard`: la storia viene scartata senza merge.
+- `already_done`: il codice attuale soddisfa già la storia. La factory la manda in verifica e fa il merge.
+
+La factory aggiunge sempre un'opzione per scartare la storia. Non chiedere di nuovo una decisione già presa nelle note: applicala.

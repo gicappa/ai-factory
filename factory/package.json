@@ -10,6 +10,8 @@
     "run": "node orchestrator.mjs run",
     "step": "node orchestrator.mjs run --once",
     "status": "node orchestrator.mjs status",
+    "reopen": "node orchestrator.mjs reopen",
+    "discard": "node orchestrator.mjs discard",
     "init-example": "node scripts/init-example.mjs",
     "smoke": "node test/smoke.mjs"
   },

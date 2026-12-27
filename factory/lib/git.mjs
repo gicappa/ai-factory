@@ -25,6 +25,8 @@ export class Git {
     const wt = this.worktree(id);
     if (fs.existsSync(path.join(wt, '.git'))) return wt;
     fs.mkdirSync(this.wtRoot, { recursive: true });
+    // un worktree cancellato a mano resta registrato in git e blocca `worktree add`
+    try { git(this.repo, 'worktree', 'prune'); } catch {}
     const exists = (() => { try { git(this.repo, 'rev-parse', '--verify', this.branch(id)); return true; } catch { return false; } })();
     if (exists) git(this.repo, 'worktree', 'add', wt, this.branch(id));
     else git(this.repo, 'worktree', 'add', '-b', this.branch(id), wt, this.cfg.mainBranch);
@@ -75,5 +77,7 @@ export class Git {
 
   removeWorktree(id) {
     try { git(this.repo, 'worktree', 'remove', '--force', this.worktree(id)); } catch {}
+    try { git(this.repo, 'worktree', 'prune'); } catch {}
+    fs.rmSync(this.worktree(id), { recursive: true, force: true });
   }
 }

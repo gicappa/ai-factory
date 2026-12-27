@@ -159,8 +159,24 @@ export class Store {
       s.notes = s.notes || [];
       s.notes.push(`Decisione ${d.id} — "${d.question}": scelto "${opt.label}"${note ? `. Nota: ${note}` : ''}`);
       if (opt.reset_attempts) { s.attempts = 0; s.spec_rounds = 0; }
+      if (opt.clear_review_notes) delete s.review_notes;
       delete s.blocked_by;
+      delete s.discard_review;
       this.setStatus(s, opt.resume, `Decisione ${d.id} risolta: ${opt.label}`);
+      // effetti sulle storie che dipendono da questa (decisioni sulle dipendenze scartate)
+      for (const id of opt.discard_stories || []) {
+        const o = this.story(id);
+        if (o && !['done', 'discarded'].includes(o.status)) this.setStatus(o, 'discarded', `scartata con ${d.id}: dipendeva da ${s.id}`);
+      }
+      for (const id of opt.drop_dependency_from || []) {
+        const o = this.story(id);
+        if (!o) continue;
+        o.depends_on = (o.depends_on || []).filter(x => x !== s.id);
+        o.notes = o.notes || [];
+        o.notes.push(`Decisione ${d.id}: ${s.id} è stata scartata e questa storia procede senza di lei. Non dare per scontato quello che ${s.id} avrebbe portato.`);
+        this.saveStory(o);
+        this.event(o.id, 'status', `non dipende più da ${s.id} (${d.id})`);
+      }
     } else {
       this.event(null, 'decision', `Decisione ${d.id} risolta: ${opt.label}`);
     }

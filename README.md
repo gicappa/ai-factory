@@ -44,6 +44,16 @@ npm run run                   # lavora finché ci sono storie; aspetta quando se
 
 `npm run step` fa avanzare di un solo passo, utile per osservare. `npm run status` stampa un riepilogo. Per ripartire da zero cancella `work/` e rilancia `npm run init-example`.
 
+Per cambiare lo stato di una storia a mano, senza modificare i file in `.factory/`:
+
+```bash
+npm run reopen -- S-003        # rimette in coda una storia scartata
+```
+
+```bash
+npm run discard -- S-003       # scarta una storia e ne rimuove il worktree
+```
+
 ## Un nuovo progetto
 
 ```bash
@@ -104,12 +114,15 @@ In alternativa a `--project` puoi usare la variabile `FACTORY_PROJECT=<nome>`. O
 - Le decisioni arrivano nella **Decision Inbox** della dashboard con opzioni e raccomandazione. La tua risposta, più una nota facoltativa, viene passata all'agente e la storia riparte.
 - Mentre una storia è bloccata, la factory continua con le altre che non ne dipendono.
 - Anche le storie che non convergono dopo `maxAttempts` tentativi finiscono nella Inbox.
+- Ogni decisione chiesta da un agente ha sempre un'opzione per scartare la storia, e ogni opzione dice cosa succede dopo: ritentare, scartare, oppure considerare la storia già fatta.
+- Se i test di accettazione passano già prima dell'implementazione, la factory chiede se la storia è già fatta. Se rispondi di sì, la verifica e fa il merge del solo test, come regressione.
+- Se scarti una storia da cui altre dipendono, la factory chiede cosa fare: recuperarla, far procedere le dipendenti senza di lei, oppure scartarle a catena. Se nessuna storia può partire e non ci sono decisioni aperte, la factory si ferma e scrive cosa aspetta ogni storia.
 
 ## Struttura
 
 ```
 factory/
-  orchestrator.mjs        macchina a stati: slice / run / status
+  orchestrator.mjs        macchina a stati: slice / run / status / reopen / discard
   factory.config.json     progetto, comandi dei test, limiti
   agents/*.md             prompt di sistema dei 5 ruoli
   policy/escalation.md    quando disturbare l'umano

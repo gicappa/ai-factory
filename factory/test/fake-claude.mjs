@@ -33,7 +33,17 @@ if (role === 'reviewer') {
   const keys = [...prompt.matchAll(/"key": "([^"]+)"/g)].map(m => m[1]);
   out('ok', { reviews: keys.map(key => ({ key, verdict: 'accept', reasons: [] })) });
 }
+if (role === 'spec' && story === 'S-006') {
+  // storia ridondante: lo Spec propone di scartarla, con l'esito esplicito
+  write('.factory-decision.json', JSON.stringify({
+    question: 'S-006 è ridondante: scartarla?',
+    options: [{ label: 'Scartala, la copre già S-002', outcome: 'discard' }, { label: 'Riprova', outcome: 'retry' }],
+    recommendation: 0,
+  }));
+  out('chiedo una decisione');
+}
 if (role === 'spec') {
+  // S-003 ripete il comportamento di S-002: il suo test passa già
   const body = story === 'S-001'
     ? `const r = await fetch(app.url + '/todos', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Latte' }) });
     assert.equal(r.status, 201);
